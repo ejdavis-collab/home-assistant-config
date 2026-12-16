@@ -1,0 +1,82 @@
+# Exported from my Home Assistant (UI-managed). Personal identifiers replaced; see the repo README.
+- id: water_leak_alert
+  alias: Water Leak Alert
+  description: Flood sensor wet -> flash lights red + critical push
+  triggers:
+  - trigger: state
+    entity_id:
+    - binary_sensor.laundry_room_flood_sensor_flood
+    - binary_sensor.sump_pump_flood_sensor_flood
+    to: 'on'
+  actions:
+  - action: input_boolean.turn_off
+    target:
+      entity_id: input_boolean.water_alert_ack
+  - action: notify.mobile_app_owner_phone
+    continue_on_error: true
+    data:
+      title: 💧 Water detected
+      message: '{{ trigger.to_state.attributes.friendly_name | replace('' Flood'','''') }} is wet — check it now.'
+      data:
+        tag: water-alert
+        push:
+          sound:
+            name: default
+            critical: 1
+            volume: 1
+          interruption-level: critical
+        actions:
+        - action: WATER_ACK
+          title: Acknowledge — stop flashing
+  - action: script.turn_on
+    target:
+      entity_id: script.water_alert_flash
+  - action: script.turn_on
+    continue_on_error: true
+    data:
+      variables:
+        where: '{{ trigger.to_state.attributes.friendly_name | replace('' Flood Sensor Flood'','''') | replace('' Flood'','''') | lower }}'
+    target:
+      entity_id: script.water_announce
+  mode: parallel
+- id: water_leak_ack
+  alias: Water Leak Acknowledge / Clear
+  triggers:
+  - trigger: event
+    event_type: mobile_app_notification_action
+    event_data:
+      action: WATER_ACK
+    id: ack
+  - trigger: state
+    entity_id:
+    - binary_sensor.laundry_room_flood_sensor_flood
+    - binary_sensor.sump_pump_flood_sensor_flood
+    from: 'on'
+    to: 'off'
+    id: dry
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: ack
+      sequence:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.water_alert_ack
+    - conditions:
+      - condition: trigger
+        id: dry
+      - condition: state
+        entity_id:
+        - binary_sensor.laundry_room_flood_sensor_flood
+        - binary_sensor.sump_pump_flood_sensor_flood
+        state: 'off'
+      sequence:
+      - action: notify.mobile_app_owner_phone
+        continue_on_error: true
+        data:
+          title: ✅ Water cleared
+          message: All flood sensors read dry.
+          data:
+            tag: water-alert
+  mode: queued

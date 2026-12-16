@@ -1,0 +1,271 @@
+# Exported from my Home Assistant (UI-managed). Personal identifiers replaced; see the repo README.
+- id: lyriq_auto_charge_gate
+  alias: LYRIQ – auto-charge from home battery
+  description: 'When Auto-charge is on: on plug-in (or when toggled on) it ALWAYS starts charging. It never pauses up front for the house battery, because grid vs
+    house-battery is only knowable once the car draws power. The reserve guard (LYRIQ – stop charging at house-battery reserve) stops it only when binary_sensor.lyriq_charging_from_home_battery
+    is on AND the house battery is at/below input_number.home_battery_reserve.'
+  triggers:
+  - trigger: state
+    entity_id: sensor.garage_chargepoint_lev2_charger_cph50_charging_cable
+    to: Plugged In
+    for: 00:00:20
+  - trigger: state
+    entity_id: input_boolean.lyriq_auto_charge_from_home_battery
+    to: 'on'
+  conditions:
+  - condition: state
+    entity_id: input_boolean.lyriq_auto_charge_from_home_battery
+    state: 'on'
+  - condition: state
+    entity_id: sensor.garage_chargepoint_lev2_charger_cph50_charging_cable
+    state: Plugged In
+  actions:
+  - choose:
+    - alias: Override on - charge regardless of the house-battery reserve
+      conditions:
+      - condition: state
+        entity_id: input_boolean.lyriq_allow_charging_below_reserve
+        state: 'on'
+      sequence:
+      - action: script.lyriq_resume_charging
+    - alias: Car's charge level unknown (OnStar offline) - charge anyway; the reserve guard stops it at the house-battery reserve
+      conditions:
+      - condition: state
+        entity_id: sensor.2025_cadillac_lyriq_charge_state
+        state:
+        - unavailable
+        - unknown
+      sequence:
+      - if:
+        - condition: not
+          conditions:
+          - condition: state
+            entity_id: sensor.garage_chargepoint_lev2_charger_cph50_charging_status
+            state: Charging
+        then:
+        - action: button.press
+          target:
+            entity_id: button.garage_chargepoint_lev2_charger_cph50_start_charging
+      - action: notify.mobile_app_owner_phone
+        data:
+          title: ⚡ LYRIQ charging (car level unknown)
+          message: OnStar isn't reporting the car's charge level, so charging anyway. It stops at the car's own limit or when the house battery reaches {{ states('input_number.home_battery_reserve')|int
+            }}% (now {{ states('sensor.axpert_max_x_2_battery_state_of_charge') }}%).
+    - conditions:
+      - condition: numeric_state
+        entity_id: sensor.lyriq_energy_to_target
+        below: 0.5
+      sequence:
+      - action: notify.mobile_app_owner_phone
+        data:
+          title: 🔋 LYRIQ already at target
+          message: '{{ states(''sensor.lyriq_soc'') }}% — not charging.'
+    - conditions:
+      - condition: state
+        entity_id: binary_sensor.lyriq_top_off_covered_by_home_battery
+        state: 'on'
+      sequence:
+      - action: script.lyriq_resume_charging
+      - action: notify.mobile_app_owner_phone
+        data:
+          title: ⚡ LYRIQ charging from stored solar
+          message: '{{ states(''sensor.lyriq_soc'')|round(0) }}% → {{ states(''input_number.lyriq_charge_target'')|int }}% · needs {{ states(''sensor.lyriq_energy_to_target_from_wall'')
+            }} kWh · home battery has {{ states(''sensor.home_battery_available_for_ev'') }} kWh spare.'
+    default:
+    - action: script.lyriq_resume_charging
+      note: '11/29: never pause on plug-in. Whether the car is on grid or on the house battery is only knowable once it draws power, so always start; the reserve
+        guard stops it only if the inverters are carrying it AND the house battery is at the reserve.'
+    - action: notify.mobile_app_owner_phone
+      continue_on_error: true
+      data:
+        title: ⚡ LYRIQ charging
+        message: '{{ states(''sensor.lyriq_soc'') | round(0) }}% → {{ states(''input_number.lyriq_charge_target'') | int }}%. On grid it runs to the target. If the
+          house battery is powering it, it stops at the {{ states(''input_number.home_battery_reserve'') | int }}% reserve.'
+        data:
+          tag: lyriq_charge
+  mode: restart
+- id: lyriq_reserve_guard
+  alias: LYRIQ – stop charging at house-battery reserve
+  description: 'Safety net for LYRIQ charging FROM THE HOME BATTERY: pauses only when binary_sensor.lyriq_charging_from_home_battery is on (inverters carrying the
+    car) AND the house battery is below input_number.home_battery_reserve. Grid charging is never stopped. ''LYRIQ allow charging below reserve'' still overrides.'
+  triggers:
+  - below: input_number.home_battery_reserve
+    entity_id: sensor.axpert_max_x_2_battery_state_of_charge
+    id: battery
+    trigger: numeric_state
+  - entity_id: sensor.garage_chargepoint_lev2_charger_cph50_charging_status
+    for: 00:00:30
+    id: started
+    to: Charging
+    trigger: state
+  - id: check
+    minutes: /5
+    trigger: time_pattern
+  - trigger: numeric_state
+    entity_id: sensor.garage_chargepoint_lev2_charger_cph50_power_output
+    above: 0.3
+    for: 00:00:30
+    id: drawing
+  - trigger: state
+    entity_id: binary_sensor.lyriq_charging_from_home_battery
+    to: 'on'
+    for: 00:00:30
+    id: on_battery
+  conditions:
+  - condition: state
+    entity_id: binary_sensor.lyriq_charging_from_home_battery
+    state: 'on'
+    note: '11/29: only stop when the inverters are actually carrying the car. On grid (car on the utility circuit or inverters in standby) it never stops.'
+  - condition: numeric_state
+    entity_id: sensor.garage_chargepoint_lev2_charger_cph50_power_output
+    above: 0.3
+  - condition: numeric_state
+    entity_id: sensor.axpert_max_x_2_battery_state_of_charge
+    below: input_number.home_battery_reserve
+  - condition: state
+    entity_id: input_boolean.lyriq_allow_charging_below_reserve
+    state: 'off'
+  actions:
+  - action: script.lyriq_pause_charging
+    data:
+      reason: House battery reached the {{ states('input_number.home_battery_reserve')|int }}% reserve ({{ states('sensor.axpert_max_x_2_battery_state_of_charge')
+        }}%)
+  mode: single
+- id: '1795031534119'
+  alias: LYRIQ – start charging when the home battery is full (solar surplus)
+  description: If the LYRIQ is plugged in, below its charge limit and not charging (e.g. on hold because the home battery couldn't cover it), start charging once
+    the home battery has been >= 98% for 5 min during daylight, so the panels aren't throttled. Solar soak then sizes the amps; the reserve guard still stops it at
+    the home-battery reserve.
+  triggers:
+  - above: 97
+    entity_id: sensor.axpert_max_x_2_battery_state_of_charge
+    for:
+      minutes: 5
+    trigger: numeric_state
+  conditions:
+  - condition: state
+    entity_id: input_boolean.lyriq_solar_soak
+    state: 'on'
+  - condition: state
+    entity_id: input_boolean.lyriq_auto_charge_from_home_battery
+    state: 'on'
+  - condition: state
+    entity_id: sensor.garage_chargepoint_lev2_charger_cph50_charging_cable
+    state: Plugged In
+  - condition: not
+    conditions:
+    - condition: state
+      entity_id: sensor.garage_chargepoint_lev2_charger_cph50_charging_status
+      state: Charging
+  - above: 0.5
+    condition: numeric_state
+    entity_id: sensor.lyriq_energy_to_target
+  - after: sunrise
+    before: sunset
+    before_offset: -01:00:00
+    condition: sun
+  actions:
+  - action: script.lyriq_resume_charging
+  - action: notify.mobile_app_owner_phone
+    continue_on_error: true
+    data:
+      message: Home battery is full, so the LYRIQ started charging ({{ states('sensor.lyriq_soc') | round(0) }}% → {{ states('input_number.lyriq_charge_target') |
+        int }}%) instead of the panels being throttled.
+      title: ☀️ LYRIQ charging on surplus solar
+  mode: single
+- id: '1795031511617'
+  alias: LYRIQ – solar soak (raise amps when the home battery is full)
+  description: 'Stops the inverters throttling solar once the home battery is full. While the LYRIQ is charging and the battery is >= 97%, raises the ChargePoint
+    amp limit to absorb the extra solar (SolarAssistant predicted PV minus the inverters'' non-car load, 200 W margin, 240 V). Drops back to the amps you had set
+    (saved in input_number.lyriq_base_amps) once the battery falls to 93% or charging stops. Changes only in steps of 2 A or more and at most every 4 min (ChargePoint''s
+    cloud is slow). Off switch: input_boolean.lyriq_solar_soak.'
+  triggers:
+  - minutes: /2
+    trigger: time_pattern
+  - entity_id: sensor.garage_chargepoint_lev2_charger_cph50_charging_status
+    id: status
+    trigger: state
+  - entity_id: input_boolean.lyriq_solar_soak
+    id: status
+    to: 'off'
+    trigger: state
+  conditions: []
+  actions:
+  - variables:
+      amp_entity: select.garage_chargepoint_lev2_charger_cph50_charging_amperage_limit
+      charging: '{{ is_state(''sensor.garage_chargepoint_lev2_charger_cph50_charging_status'', ''Charging'') }}'
+      cur: '{{ states(''select.garage_chargepoint_lev2_charger_cph50_charging_amperage_limit'') | int(0) }}'
+      soc: '{{ states(''sensor.axpert_max_x_2_battery_state_of_charge'') | float(0) }}'
+  - variables:
+      house_w: '{{ [states(''sensor.axpert_max_x_2_load_power'') | float(0) - states(''sensor.garage_chargepoint_lev2_charger_cph50_power_output'') | float(0) * 1000,
+        0] | max }}'
+      settled: '{{ (now() - states.select.garage_chargepoint_lev2_charger_cph50_charging_amperage_limit.last_changed).total_seconds() > 240 }}'
+  - variables:
+      solar_amps: '{{ ([((states(''sensor.axpert_max_x_2_pv_power_predicted'') | float(0) - house_w - 200) / 240) | int(0), 32] | min) }}'
+  - choose:
+    - alias: 'Stop soaking: turned off, charging stopped, or the battery has dropped to 93%'
+      conditions:
+      - condition: state
+        entity_id: input_boolean.lyriq_solar_soak_active
+        state: 'on'
+      - condition: template
+        value_template: '{{ not charging or soc <= 93 or is_state(''input_boolean.lyriq_solar_soak'', ''off'') }}'
+      sequence:
+      - action: select.select_option
+        continue_on_error: true
+        data:
+          option: '{{ states(''input_number.lyriq_base_amps'') | int(8) }}'
+        target:
+          entity_id: select.garage_chargepoint_lev2_charger_cph50_charging_amperage_limit
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.lyriq_solar_soak_active
+      - action: logbook.log
+        data:
+          entity_id: select.garage_chargepoint_lev2_charger_cph50_charging_amperage_limit
+          message: ended, charger back to {{ states('input_number.lyriq_base_amps') | int(8) }} A (battery {{ soc | int }}%)
+          name: LYRIQ solar soak
+    - alias: 'Start soaking: battery full, car charging, surplus worth at least 2 A more'
+      conditions:
+      - condition: state
+        entity_id: input_boolean.lyriq_solar_soak
+        state: 'on'
+      - condition: state
+        entity_id: input_boolean.lyriq_solar_soak_active
+        state: 'off'
+      - condition: template
+        value_template: '{{ charging and soc >= 97 and settled and solar_amps >= cur + 2 }}'
+      sequence:
+      - action: input_number.set_value
+        data:
+          value: '{{ [[cur, 8] | max, 32] | min }}'
+        target:
+          entity_id: input_number.lyriq_base_amps
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lyriq_solar_soak_active
+      - action: select.select_option
+        data:
+          option: '{{ solar_amps }}'
+        target:
+          entity_id: select.garage_chargepoint_lev2_charger_cph50_charging_amperage_limit
+      - action: logbook.log
+        data:
+          entity_id: select.garage_chargepoint_lev2_charger_cph50_charging_amperage_limit
+          message: started, {{ cur }} A → {{ solar_amps }} A to use surplus solar (battery {{ soc | int }}%)
+          name: LYRIQ solar soak
+    - alias: 'Keep soaking: follow the surplus up or down (never below your base amps)'
+      conditions:
+      - condition: state
+        entity_id: input_boolean.lyriq_solar_soak_active
+        state: 'on'
+      - condition: template
+        value_template: '{% set tgt = [solar_amps, states(''input_number.lyriq_base_amps'') | int(8)] | max %}{{ charging and settled and (tgt - cur) | abs >= 2 }}'
+      sequence:
+      - action: select.select_option
+        data:
+          option: '{{ [solar_amps, states(''input_number.lyriq_base_amps'') | int(8)] | max }}'
+        target:
+          entity_id: select.garage_chargepoint_lev2_charger_cph50_charging_amperage_limit
+  max_exceeded: silent
+  mode: single

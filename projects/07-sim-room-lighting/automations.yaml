@@ -1,0 +1,126 @@
+# Exported from my Home Assistant (UI-managed). Personal identifiers replaced; see the repo README.
+- id: simpc_game_start_lights
+  alias: SimPC – Game start → sim room dark orange 5%
+  description: 'Make sure SimPC is on the Balanced power plan (Ultimate/Gaming disables CPU idle states: +24 W, +23 F, no performance gain on the 9800X3D), save the
+    sim room and Bar Trio lighting, then set dark orange 5% when any sim starts (EVO, AC, ATS, BeamNG, AMS2 via the SimPC Racing game sensor; BeamNG/ATS HASS.Agent
+    sensors kept as backup). Only dims on a fresh start (flag off), so a sensor reconnect mid-session does not override lighting you changed during the game.'
+  triggers:
+  - entity_id: sensor.simpc_racing_game
+    not_from:
+    - unavailable
+    not_to:
+    - No Game Running
+    - unavailable
+    - unknown
+    trigger: state
+  - above: 0
+    entity_id:
+    - sensor.simpc_beamng_running
+    - sensor.simpc_ats_running
+    trigger: numeric_state
+  conditions: []
+  actions:
+  - action: button.press
+    continue_on_error: true
+    target:
+      entity_id: button.simpc_power_plan_balanced
+  - if:
+    - condition: state
+      entity_id: input_boolean.simpc_game_lights_active
+      state: 'off'
+    then:
+    - action: scene.create
+      data:
+        scene_id: simpc_pregame_snapshot
+        snapshot_entities:
+        - light.basement_bedroom
+        - light.bedroom_side_window
+        - light.bedroom_sim_side
+        - light.bar_trio_bathroom_side
+        - light.bar_trio_middle
+        - light.bar_trio_utility_side
+    - action: input_boolean.turn_on
+      target:
+        entity_id: input_boolean.simpc_game_lights_active
+    - action: light.turn_on
+      data:
+        brightness_pct: 5
+        rgb_color:
+        - 255
+        - 80
+        - 0
+        transition: 3
+      target:
+        entity_id:
+        - light.basement_bedroom
+        - light.bedroom_side_window
+        - light.bedroom_sim_side
+        - light.bar_trio_bathroom_side
+        - light.bar_trio_middle
+        - light.bar_trio_utility_side
+  mode: single
+- id: simpc_game_stop_lights
+  alias: SimPC – Game closed → restore sim room lights
+  description: When every sim is closed (SimPC Racing game sensor plus BeamNG/ATS HASS.Agent sensors), restore the saved lighting and switch SimPC back to Balanced
+  triggers:
+  - entity_id: sensor.simpc_racing_game
+    for:
+      seconds: 30
+    to:
+    - No Game Running
+    - unknown
+    trigger: state
+  - below: 1
+    entity_id:
+    - sensor.simpc_beamng_running
+    - sensor.simpc_ats_running
+    for:
+      seconds: 15
+    trigger: numeric_state
+  conditions:
+  - condition: state
+    entity_id: input_boolean.simpc_game_lights_active
+    state: 'on'
+  - condition: state
+    entity_id: sensor.simpc_racing_game
+    state:
+    - No Game Running
+    - unavailable
+    - unknown
+  - condition: not
+    conditions:
+    - above: 0
+      condition: numeric_state
+      entity_id: sensor.simpc_beamng_running
+    - above: 0
+      condition: numeric_state
+      entity_id: sensor.simpc_ats_running
+  actions:
+  - action: input_boolean.turn_off
+    target:
+      entity_id: input_boolean.simpc_game_lights_active
+  - action: scene.turn_on
+    data:
+      transition: 3
+    target:
+      entity_id: scene.simpc_pregame_snapshot
+  - action: button.press
+    continue_on_error: true
+    target:
+      entity_id: button.simpc_power_plan_balanced
+  mode: single
+- id: simpc_temp_critical_flash
+  alias: SimPC – Critical temp → flash sim room red
+  description: Any SimPC temperature at critical for 10 s flashes the basement bedroom bulbs red until it clears
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.simpc_temp_critical
+    to: 'on'
+    for:
+      seconds: 10
+  conditions: []
+  actions:
+  - action: script.turn_on
+    target:
+      entity_id: script.simpc_temp_critical_flash
+  mode: single

@@ -1,0 +1,62 @@
+# Exported from my Home Assistant (UI-managed). Personal identifiers replaced; see the repo README.
+garage_hvac_ir_send:
+  alias: Garage HVAC – send IR scene
+  description: 'Sends one learned IR "scene" to the garage Cooper & Hunter mini-split via the Broadlink RM4 Mini and records it as the assumed state (IR has no feedback).
+    Scenes to learn: off, heat (Heat 72°F, fan High), heat_turbo (Heat, fan High, Turbo), cool (Cool 72°F, fan High), cool_turbo (Cool 62°F, fan High, Turbo).'
+  icon: mdi:remote
+  mode: queued
+  max: 5
+  fields:
+    scene:
+      name: Scene
+      required: true
+      selector:
+        select:
+          options:
+          - 'off'
+          - heat
+          - heat_turbo
+          - cool
+          - cool_turbo
+    reason:
+      name: Reason
+      required: false
+      selector:
+        text: {}
+  sequence:
+  - variables:
+      remote_entity: remote.garage_minisplit_ir
+      ir_device: garage_minisplit
+  - if:
+    - condition: template
+      value_template: '{{ states(remote_entity) in [''unknown'',''unavailable''] or states[remote_entity] is none }}'
+    then:
+    - action: persistent_notification.create
+      data:
+        notification_id: garage_hvac_ir_missing
+        title: Garage HVAC smart auto
+        message: Wanted to send '{{ scene }}' ({{ reason | default('manual', true) }}) but {{ remote_entity }} isn't set up yet. Finish the Broadlink setup and learn
+          the IR scenes.
+    - stop: IR remote not available
+  - action: remote.send_command
+    target:
+      entity_id: '{{ remote_entity }}'
+    data:
+      device: '{{ ir_device }}'
+      command: '{{ scene }}'
+      num_repeats: 1
+  - action: input_select.select_option
+    target:
+      entity_id: input_select.garage_hvac_ir_state
+    data:
+      option: '{{ scene }}'
+  - action: input_datetime.set_datetime
+    target:
+      entity_id: input_datetime.garage_hvac_last_switch
+    data:
+      timestamp: '{{ now().timestamp() | int }}'
+  - action: logbook.log
+    data:
+      name: Garage HVAC
+      message: → {{ scene | replace('_',' + ') }}{{ ' (' ~ reason ~ ')' if reason is defined and reason else '' }}
+      entity_id: input_select.garage_hvac_ir_state

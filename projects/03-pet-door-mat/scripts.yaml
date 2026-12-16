@@ -1,0 +1,91 @@
+# Exported from my Home Assistant (UI-managed). Personal identifiers replaced; see the repo README.
+# Published version: device names, physical-trigger timings and presence-based arming are generalized for home security.
+let_dog_out:
+  alias: Let The Dog Out
+  icon: mdi:dog-side
+  mode: single
+  max_exceeded: silent
+  description: Opens the patio door through its smart bridge, re-sending until the contact sensor confirms it opened, and alerts if it never does. The door closes
+    on its own timer.
+  sequence:
+  - if:
+    - condition: state
+      entity_id: binary_sensor.patio_door_contact
+      state: 'on'
+    then:
+    - stop: Slider already open
+  - repeat:
+      sequence:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.patio_door_opener
+      - wait_template: '{{ is_state(''binary_sensor.patio_door_contact'',''on'') }}'
+        timeout: 00:00:04
+        continue_on_timeout: true
+      - action: bond.set_switch_power_tracked_state
+        continue_on_error: true
+        target:
+          entity_id: switch.patio_door_opener
+        data:
+          power_state: false
+      until:
+      - condition: or
+        conditions:
+        - condition: state
+          entity_id: binary_sensor.patio_door_contact
+          state: 'on'
+        - condition: template
+          value_template: '{{ repeat.index >= 8 }}'
+  - if:
+    - condition: state
+      entity_id: binary_sensor.patio_door_contact
+      state: 'off'
+    then:
+    - action: notify.mobile_app_owner_phone
+      data:
+        title: 🐶 Door didn't open
+        message: Retries ran out and the door never opened. Check the door controller.
+let_dog_in:
+  alias: Let The Dog In
+  icon: mdi:dog
+  mode: single
+  max_exceeded: silent
+  description: 'Same as Let The Dog Out: retries until the contact sensor confirms the door opened.'
+  sequence:
+  - if:
+    - condition: state
+      entity_id: binary_sensor.patio_door_contact
+      state: 'on'
+    then:
+    - stop: Slider already open
+  - repeat:
+      sequence:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.patio_door_opener
+      - wait_template: '{{ is_state(''binary_sensor.patio_door_contact'',''on'') }}'
+        timeout: 00:00:04
+        continue_on_timeout: true
+      - action: bond.set_switch_power_tracked_state
+        continue_on_error: true
+        target:
+          entity_id: switch.patio_door_opener
+        data:
+          power_state: false
+      until:
+      - condition: or
+        conditions:
+        - condition: state
+          entity_id: binary_sensor.patio_door_contact
+          state: 'on'
+        - condition: template
+          value_template: '{{ repeat.index >= 8 }}'
+  - if:
+    - condition: state
+      entity_id: binary_sensor.patio_door_contact
+      state: 'off'
+    then:
+    - action: notify.mobile_app_owner_phone
+      data:
+        title: 🐶 Door didn't open
+        message: Retries ran out and the door never opened. Check the door controller.

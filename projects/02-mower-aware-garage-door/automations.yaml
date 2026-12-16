@@ -1,0 +1,189 @@
+# Exported from my Home Assistant (UI-managed). Personal identifiers replaced; see the repo README.
+# Published version: device names are generalized; all timings and distances live in helpers.
+- id: yard_garage_mower_departing
+  alias: Yard – garage door for mower departure
+  description: Opens the garage when a mower starts mowing, closes it after Garage Mower Close Delay, and alerts if the door does not actually close. Door state comes
+    from a contact sensor, not the opener.
+  triggers:
+  - trigger: state
+    entity_id:
+    - lawn_mower.luba_1
+    - lawn_mower.luba_2
+    to: mowing
+  conditions:
+  - alias: Garage Door Hold is off
+    condition: state
+    entity_id: input_boolean.garage_door_hold
+    state: 'off'
+  - condition: state
+    entity_id: input_boolean.garage_auto_open_close_mower
+    state: 'on'
+  - condition: state
+    entity_id: cover.garage_door
+    state: closed
+  - condition: template
+    alias: 'Failsafe: Start mowing routine not run in the last 15 min (it handles the door itself)'
+    value_template: '{% set lt = state_attr(''script.luba_start_mowing'',''last_triggered'') %}{{ lt is none or (now() - lt).total_seconds() > 900 }}'
+  - condition: template
+    alias: 'Failsafe: mower is actually on the dock channel (not stale data catching up while it is out in the yard)'
+    value_template: '{{ states(trigger.entity_id | replace(''lawn_mower.'',''sensor.'') ~ ''_device_position_type'') in [''CHANNEL_ON'',''CHARGE_ON''] }}'
+  actions:
+  - action: cover.open_cover
+    target:
+      entity_id: cover.garage_door
+  - action: notify.mobile_app_owner_phone
+    data:
+      title: 🚜 Mower departing
+      message: '{{ state_attr(trigger.entity_id, ''friendly_name'') }} started mowing – garage opening. Will close in {{ states(''input_number.garage_mower_close_delay'')
+        | int(30) }} s.'
+  - wait_for_trigger:
+    - trigger: state
+      entity_id: cover.garage_door
+      to: open
+    timeout:
+      seconds: 60
+    continue_on_timeout: true
+  - if:
+    - condition: template
+      value_template: '{{ not is_state(''cover.garage_door'', ''open'') }}'
+    then:
+    - action: notify.mobile_app_owner_phone
+      data:
+        title: ⚠️ Garage didn’t open
+        message: Mower started but the garage door is {{ states('cover.garage_door') }}. It may be stuck inside.
+        data:
+          push:
+            interruption-level: time-sensitive
+  - delay:
+      seconds: '{{ states(''input_number.garage_mower_close_delay'') | int(30) }}'
+  - condition: state
+    entity_id: cover.garage_door
+    state:
+    - open
+    - opening
+    - closing
+  - action: cover.close_cover
+    target:
+      entity_id: cover.garage_door
+  - wait_for_trigger:
+    - trigger: state
+      entity_id: cover.garage_door
+      to: closed
+    timeout:
+      seconds: 60
+    continue_on_timeout: true
+  - choose:
+    - conditions:
+      - condition: state
+        entity_id: cover.garage_door
+        state: closed
+      sequence:
+      - action: notify.mobile_app_owner_phone
+        data:
+          title: 🚜 Garage closed
+          message: Closed after the mower left.
+    default:
+    - action: notify.mobile_app_owner_phone
+      data:
+        title: ⚠️ Garage didn’t close
+        message: The garage door is still {{ states('cover.garage_door') }} after a close attempt. Check the safety eyes (dock IR) and anything under the door.
+        data:
+          push:
+            interruption-level: time-sensitive
+  mode: single
+- id: yard_garage_mower_returning
+  alias: Yard – garage door for mower return
+  description: Opens the garage when a mower is returning and inside its approach zone (Mower Approach Distance), closes it as soon as that mower is charging or docked,
+    and alerts if it has not docked in time or the door does not close.
+  triggers:
+  - trigger: state
+    entity_id:
+    - lawn_mower.luba_1
+    - lawn_mower.luba_2
+    to: returning
+  - trigger: state
+    entity_id:
+    - sensor.luba_1_device_position_type
+    - sensor.luba_2_device_position_type
+    to: CHANNEL_ON
+  - trigger: zone
+    entity_id:
+    - device_tracker.luba_1
+    - device_tracker.luba_2
+    zone: zone.mower_approach
+    event: enter
+  conditions:
+  - condition: state
+    entity_id: input_boolean.garage_auto_open_close_mower
+    state: 'on'
+  - condition: state
+    entity_id: cover.garage_door
+    state: closed
+  - condition: template
+    value_template: '{{ (is_state(''lawn_mower.'' ~ obj, ''returning'') or is_state(''sensor.'' ~ obj ~ ''_device_position_type'', ''CHANNEL_ON'')) and (distance(''device_tracker.''
+      ~ obj, ''zone.mower_approach'') or 1) <= (states(''input_number.mower_approach_distance'') | float(0)) / 5280 }}'
+  actions:
+  - action: cover.open_cover
+    target:
+      entity_id: cover.garage_door
+  - action: notify.mobile_app_owner_phone
+    data:
+      title: 🚜 Mower returning
+      message: '{{ state_attr(''lawn_mower.'' ~ obj, ''friendly_name'') }} is almost home – garage opening.'
+  - wait_template: '{{ is_state(''binary_sensor.'' ~ obj ~ ''_charging'', ''on'') or is_state(''lawn_mower.'' ~ obj, ''docked'') }}'
+    timeout:
+      minutes: '{{ states(''input_number.garage_mower_dock_alert_minutes'') | int(1) }}'
+    continue_on_timeout: true
+  - if:
+    - condition: template
+      value_template: '{{ not wait.completed }}'
+    then:
+    - action: notify.mobile_app_owner_phone
+      data:
+        title: ⚠️ Mower not docked yet
+        message: The garage has been open {{ states('input_number.garage_mower_dock_alert_minutes') | int(1) }} min and the mower is not charging yet. It will close
+          as soon as it docks.
+        data:
+          push:
+            interruption-level: time-sensitive
+    - wait_template: '{{ is_state(''binary_sensor.'' ~ obj ~ ''_charging'', ''on'') or is_state(''lawn_mower.'' ~ obj, ''docked'') }}'
+      timeout:
+        minutes: '{{ states(''input_number.garage_mower_dock_max_minutes'') | int(1) }}'
+      continue_on_timeout: true
+  - condition: state
+    entity_id: cover.garage_door
+    state:
+    - open
+    - opening
+    - closing
+  - action: cover.close_cover
+    target:
+      entity_id: cover.garage_door
+  - wait_for_trigger:
+    - trigger: state
+      entity_id: cover.garage_door
+      to: closed
+    timeout:
+      seconds: 60
+    continue_on_timeout: true
+  - choose:
+    - conditions:
+      - condition: state
+        entity_id: cover.garage_door
+        state: closed
+      sequence:
+      - action: notify.mobile_app_owner_phone
+        data:
+          title: 🚜 Garage closed
+          message: Closed after the mower docked.
+    default:
+    - action: notify.mobile_app_owner_phone
+      data:
+        title: ⚠️ Garage didn’t close
+        message: The garage door is still {{ states('cover.garage_door') }} after a close attempt. Check the safety eyes (dock IR) and anything under the door.
+        data:
+          push:
+            interruption-level: time-sensitive
+  mode: single
+  variables:
+    obj: '{{ trigger.entity_id.split(''.'')[1] | regex_replace(''_device_position_type$'', '''') }}'

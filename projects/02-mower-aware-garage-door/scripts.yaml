@@ -1,0 +1,167 @@
+# Exported from my Home Assistant (UI-managed). Personal identifiers replaced; see the repo README.
+# Published version: device names are generalized; all timings and distances live in helpers.
+luba_start_mowing:
+  alias: Luba – start mowing (garage aware)
+  icon: mdi:robot-mower
+  mode: single
+  description: Sends the mower its start command, opens the garage after Garage Mower Open Delay, pauses the mower if the door is not up within Garage Mower Door
+    Check Seconds, then closes the garage Garage Mower Close Delay after the mower is out. Alerts and closes the door if the mower does not start within Garage Mower
+    Start Timeout Minutes.
+  fields:
+    mower:
+      name: Mower
+      description: Which Luba to start
+      required: true
+      default: lawn_mower.luba_2
+      selector:
+        entity:
+          domain: lawn_mower
+  sequence:
+  - alias: Garage Door Hold gate
+    if:
+    - condition: state
+      entity_id: input_boolean.garage_door_hold
+      state: 'on'
+    then:
+    - action: notify.mobile_app_owner_phone
+      data:
+        title: 🔒 Mower not started
+        message: Garage Door Hold is on, so the garage can't open for the mower. Turn off the hold and try again.
+        data:
+          tag: garage_hold
+    - stop: Garage Door Hold is on
+  - variables:
+      rtk: '{{ ''sensor.'' ~ mower.split(''.'')[1] ~ ''_rtk_position'' }}'
+      areas: '{{ states.switch | selectattr(''entity_id'', ''search'', mower.split(''.'')[1] ~ ''_area_'') | selectattr(''state'', ''eq'', ''on'') | map(attribute=''name'')
+        | list }}'
+  - if:
+    - condition: template
+      value_template: '{{ areas | count == 0 }}'
+    then:
+    - action: notify.mobile_app_owner_phone
+      data:
+        title: 🚜 No areas selected
+        message: Turn on at least one area for {{ state_attr(mower, 'friendly_name') }} first.
+        data:
+          push:
+            interruption-level: time-sensitive
+    - stop: No areas selected
+  - action: notify.mobile_app_owner_phone
+    data:
+      title: 🚜 Starting {{ state_attr(mower, 'friendly_name') }}
+      message: 'Opening the garage and starting: {{ areas | join('', '') }}.'
+  - parallel:
+    - action: lawn_mower.start_mowing
+      target:
+        entity_id: '{{ mower }}'
+      continue_on_error: true
+    - sequence:
+      - delay:
+          seconds: '{{ states(''input_number.garage_mower_open_delay'') | int(5) }}'
+      - if:
+        - condition: state
+          entity_id: binary_sensor.garage_door_contact
+          state: 'off'
+        then:
+        - action: cover.open_cover
+          target:
+            entity_id: cover.garage_door
+          continue_on_error: true
+  - wait_template: '{{ is_state(''cover.garage_door'', ''open'') or (state_attr(''cover.garage_door'', ''current_position'') | int(0)) >= 50 }}'
+    timeout:
+      seconds: '{{ states(''input_number.garage_mower_door_check_seconds'') | int(10) }}'
+    continue_on_timeout: true
+  - if:
+    - condition: template
+      value_template: '{{ not (is_state(''cover.garage_door'', ''open'') or (state_attr(''cover.garage_door'', ''current_position'') | int(0)) >= 50) }}'
+    then:
+    - action: lawn_mower.pause
+      target:
+        entity_id: '{{ mower }}'
+    - action: notify.mobile_app_owner_phone
+      data:
+        title: ⚠️ Mower paused – door not open
+        message: The garage door is {{ states('cover.garage_door') }} {{ states('input_number.garage_mower_door_check_seconds') | int(10) }} s after starting {{ state_attr(mower,
+          'friendly_name') }}, so the mower was paused. Check the door.
+        data:
+          push:
+            interruption-level: time-sensitive
+    - stop: Door not open after start
+  - wait_template: '{{ is_state(mower, ''mowing'') }}'
+    timeout:
+      minutes: '{{ states(''input_number.garage_mower_start_timeout_minutes'') | int(1) }}'
+    continue_on_timeout: true
+  - if:
+    - condition: template
+      value_template: '{{ not is_state(mower, ''mowing'') }}'
+    then:
+    - action: notify.mobile_app_owner_phone
+      data:
+        title: '{% set p = mower | replace(''lawn_mower.'',''sensor.'') %}{% set ns = namespace(last=none) %}{% for e in [p ~ ''_l1_signal_quality'', p ~ ''_wifi_rssi'',
+          p ~ ''_ble_rssi'', p ~ ''_total_work_time''] %}{% set st = states[e.split(''.'')[0]][e.split(''.'')[1]] %}{% if st is not none and (ns.last is none or st.last_updated
+          > ns.last) %}{% set ns.last = st.last_updated %}{% endif %}{% endfor %}{% set quiet = ns.last is none or (now() - ns.last).total_seconds() > 120 %}{{ ''⚠️
+          Mammotion went quiet'' if quiet else ''⚠️ Mower didn’t start'' }}'
+        message: '{% set p = mower | replace(''lawn_mower.'',''sensor.'') %}{% set ns = namespace(last=none) %}{% for e in [p ~ ''_l1_signal_quality'', p ~ ''_wifi_rssi'',
+          p ~ ''_ble_rssi'', p ~ ''_total_work_time''] %}{% set st = states[e.split(''.'')[0]][e.split(''.'')[1]] %}{% if st is not none and (ns.last is none or st.last_updated
+          > ns.last) %}{% set ns.last = st.last_updated %}{% endif %}{% endfor %}{% set quiet = ns.last is none or (now() - ns.last).total_seconds() > 120 %}{% if
+          quiet %}No data from {{ state_attr(mower, ''friendly_name'') }} for over 2 minutes, so HA can’t tell whether it left. Closing the garage — check the app.{%
+          else %}{{ state_attr(mower, ''friendly_name'') }} is {{ states(mower) }} {{ states(''input_number.garage_mower_start_timeout_minutes'') | int(1) }} min
+          after the start command. Closing the garage.{% endif %}'
+        data:
+          push:
+            interruption-level: time-sensitive
+    - action: cover.close_cover
+      target:
+        entity_id: cover.garage_door
+    - wait_template: '{{ is_state(''cover.garage_door'', ''closed'') }}'
+      timeout:
+        seconds: 60
+      continue_on_timeout: true
+    - if:
+      - condition: state
+        entity_id: cover.garage_door
+        state: closed
+      then:
+      - action: notify.mobile_app_owner_phone
+        data:
+          title: 🚜 Garage closed
+          message: Closed after {{ state_attr(mower, 'friendly_name') }} left.
+      else:
+      - action: notify.mobile_app_owner_phone
+        data:
+          title: ⚠️ Garage didn’t close
+          message: The garage door is still {{ states('cover.garage_door') }}. Check the safety eyes (dock IR) and anything under the door.
+          data:
+            push:
+              interruption-level: time-sensitive
+    - stop: Mower did not start
+  - delay:
+      seconds: '{{ states(''input_number.garage_mower_close_delay'') | int(30) }}'
+  - if:
+    - condition: template
+      value_template: '{{ not is_state(''cover.garage_door'', ''closed'') }}'
+    then:
+    - action: cover.close_cover
+      target:
+        entity_id: cover.garage_door
+    - wait_template: '{{ is_state(''cover.garage_door'', ''closed'') }}'
+      timeout:
+        seconds: 60
+      continue_on_timeout: true
+    - if:
+      - condition: state
+        entity_id: cover.garage_door
+        state: closed
+      then:
+      - action: notify.mobile_app_owner_phone
+        data:
+          title: 🚜 Garage closed
+          message: Closed after {{ state_attr(mower, 'friendly_name') }} left.
+      else:
+      - action: notify.mobile_app_owner_phone
+        data:
+          title: ⚠️ Garage didn’t close
+          message: The garage door is still {{ states('cover.garage_door') }}. Check the safety eyes (dock IR) and anything under the door.
+          data:
+            push:
+              interruption-level: time-sensitive

@@ -1,0 +1,87 @@
+# Exported from my Home Assistant (UI-managed). Personal identifiers replaced; see the repo README.
+# Published version: device names, physical-trigger timings and presence-based arming are generalized for home security.
+- id: '1796184578688'
+  alias: Dog – Arm One Let-In When The Door Opens
+  description: While someone is home, any time the patio door opens, arms one automatic let-in from the pet mat (input_boolean.dog_let_in_armed). Skipped while script.let_dog_in
+    is running.
+  triggers:
+  - entity_id: binary_sensor.patio_door_contact
+    from: 'off'
+    to: 'on'
+    trigger: state
+  conditions:
+  - condition: or
+    conditions:
+    - condition: state
+      entity_id: person.owner
+      state: home
+    - condition: state
+      entity_id: device_tracker.partner_phone
+      state: home
+    note: Someone is home
+  - condition: state
+    entity_id: script.let_dog_in
+    note: Not an opening to let him in
+    state: 'off'
+  actions:
+  - action: input_boolean.turn_on
+    target:
+      entity_id: input_boolean.dog_let_in_armed
+  mode: single
+- id: '1796184574837'
+  alias: Dog – Let In From Pet Mat
+  description: 'Opens the patio door with script.let_dog_in once per arming, when the dog has been on the pet mat for the hold time and the door has been shut for
+    the closed time (both are helpers). Fires on whichever comes last. Disarms once the door closes behind him. Master switch: input_boolean.dog_auto_let_in.'
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.pet_mat
+    to: 'on'
+    for:
+      seconds: '{{ states(''input_number.pet_mat_hold_seconds'') | int }}'
+    note: On the mat long enough
+  - trigger: state
+    entity_id: binary_sensor.patio_door_contact
+    to: 'off'
+    for:
+      seconds: '{{ states(''input_number.pet_mat_door_closed_seconds'') | int }}'
+    note: Door has now been shut for the closed time while he may already be waiting on the mat
+  conditions:
+  - condition: state
+    entity_id: input_boolean.dog_auto_let_in
+    state: 'on'
+  - condition: state
+    entity_id: input_boolean.dog_let_in_armed
+    state: 'on'
+    note: One let-in per arming
+  - condition: state
+    entity_id: binary_sensor.pet_mat
+    state: 'on'
+    for:
+      seconds: '{{ states(''input_number.pet_mat_hold_seconds'') | int }}'
+    note: Still on the mat for the hold time
+  - condition: state
+    entity_id: binary_sensor.patio_door_contact
+    state: 'off'
+    for:
+      seconds: '{{ states(''input_number.pet_mat_door_closed_seconds'') | int }}'
+    note: Door shut long enough, so lingering on the mat on his way out does not bounce him straight back in
+  actions:
+  - action: script.let_dog_in
+  - action: notify.mobile_app_owner_phone
+    continue_on_error: true
+    data:
+      title: 🐶 Dog is in
+      message: He stood on the pet mat, so I opened the door.
+      data:
+        tag: dog_pet_mat
+  - wait_template: '{{ is_state(''binary_sensor.patio_door_contact'', ''off'') }}'
+    timeout:
+      seconds: 90
+    continue_on_timeout: true
+    note: Let the slider close behind him
+  - action: input_boolean.turn_off
+    target:
+      entity_id: input_boolean.dog_let_in_armed
+    note: Disarm after it closes, so the let-in opening can never leave it armed
+  max_exceeded: silent
+  mode: single

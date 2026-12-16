@@ -1,0 +1,185 @@
+# Exported from my Home Assistant (UI-managed). Personal identifiers replaced; see the repo README.
+- id: battery_health_alerts
+  alias: Battery & Inverter Health Alerts
+  description: Cell imbalance, cell voltage limits, BMS/pack/inverter temperature, low SOC
+  triggers:
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_cell_voltage_imbalance
+    above: 0.11
+    for:
+      minutes: 10
+    id: p1_delta
+    variables:
+      msg: Pack 1 cell imbalance is {{ (states(trigger.entity_id)|float*1000)|round(0) }} mV (alert > 110 mV).
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_cell_voltage_imbalance_2
+    above: 0.11
+    for:
+      minutes: 10
+    id: p2_delta
+    variables:
+      msg: Pack 2 cell imbalance is {{ (states(trigger.entity_id)|float*1000)|round(0) }} mV (alert > 110 mV).
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_cell_voltage_highest
+    above: 3.6
+    for:
+      minutes: 2
+    id: p1_cell_hi
+    variables:
+      msg: Pack 1 highest cell at {{ states(trigger.entity_id) }} V (alert > 3.60 V).
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_cell_voltage_highest_2
+    above: 3.6
+    for:
+      minutes: 2
+    id: p2_cell_hi
+    variables:
+      msg: Pack 2 highest cell at {{ states(trigger.entity_id) }} V (alert > 3.60 V).
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_cell_voltage_lowest
+    below: 2.9
+    for:
+      minutes: 2
+    id: p1_cell_lo
+    variables:
+      msg: Pack 1 lowest cell at {{ states(trigger.entity_id) }} V (alert < 2.90 V).
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_cell_voltage_lowest_2
+    below: 2.9
+    for:
+      minutes: 2
+    id: p2_cell_lo
+    variables:
+      msg: Pack 2 lowest cell at {{ states(trigger.entity_id) }} V (alert < 2.90 V).
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_temperature_mos
+    above: 140
+    for:
+      minutes: 5
+    id: p1_mos
+    variables:
+      msg: Pack 1 BMS MOSFET at {{ states(trigger.entity_id) }}°F (alert > 140°F).
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_temperature_mos_2
+    above: 140
+    for:
+      minutes: 5
+    id: p2_mos
+    variables:
+      msg: Pack 2 BMS MOSFET at {{ states(trigger.entity_id) }}°F (alert > 140°F).
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_temperature
+    above: 113
+    for:
+      minutes: 10
+    id: p1_hot
+    variables:
+      msg: Pack 1 temperature {{ states(trigger.entity_id) }}°F (alert > 113°F).
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_temperature_3
+    above: 113
+    for:
+      minutes: 10
+    id: p2_hot
+    variables:
+      msg: Pack 2 temperature {{ states(trigger.entity_id) }}°F (alert > 113°F).
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_temperature
+    below: 40
+    for:
+      minutes: 10
+    id: p1_cold
+    variables:
+      msg: Pack 1 temperature {{ states(trigger.entity_id) }}°F — too cold to charge safely (alert < 40°F).
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_temperature_3
+    below: 40
+    for:
+      minutes: 10
+    id: p2_cold
+    variables:
+      msg: Pack 2 temperature {{ states(trigger.entity_id) }}°F — too cold to charge safely (alert < 40°F).
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_inverter_1_temperature
+    above: 170
+    for:
+      minutes: 5
+    id: inv1_hot
+    variables:
+      msg: Inverter 1 at {{ states(trigger.entity_id) }}°F (alert > 170°F; firmware warning ~203°F).
+  - trigger: numeric_state
+    entity_id: sensor.axpert_max_x_2_battery_state_of_charge
+    below: 20
+    for:
+      minutes: 5
+    id: soc_low
+    variables:
+      msg: House battery at {{ states(trigger.entity_id) }}% (alert < 20%).
+  conditions:
+  - condition: template
+    value_template: '{{ not (trigger.id.endswith(''_delta'') and states(''sensor.axpert_max_x_2_battery_state_of_charge'')|float(0) >= 97) }}'
+  actions:
+  - action: notify.mobile_app_owner_phone
+    continue_on_error: true
+    data:
+      title: 🔋 Battery/Inverter alert
+      message: '{{ msg }}'
+      data:
+        tag: batt-{{ trigger.id }}
+        group: battery-health
+  - delay:
+      minutes: 1
+  mode: queued
+  max: 20
+- id: '1795184273739'
+  alias: Overnight low battery – warn if the house will drop below 10% by morning
+  description: During the overnight window (after 9 PM), warns once per night if the projected 7:30 AM home-battery % is below 10% for 15 min, or already is at the
+    9:30 PM bedtime check. No grid AC input — running the battery out means the house loses power. Flag resets at sunset by the overnight tracker.
+  triggers:
+  - below: 10
+    entity_id: sensor.battery_projected_at_morning
+    for:
+      minutes: 15
+    id: projection
+    trigger: numeric_state
+  - at: '21:30:00'
+    id: bedtime
+    trigger: time
+  conditions:
+  - condition: state
+    entity_id: input_boolean.overnight_window_active
+    state: 'on'
+  - condition: state
+    entity_id: input_boolean.overnight_low_battery_alert_sent
+    state: 'off'
+  - below: 10
+    condition: numeric_state
+    entity_id: sensor.battery_projected_at_morning
+  - after: '21:00:00'
+    before: 07:30:00
+    condition: time
+  actions:
+  - variables:
+      el: '{{ (now() - as_local(as_datetime(states(''input_datetime.overnight_start_time'')))).total_seconds() / 3600 }}'
+      kw: '{{ (states(''sensor.mpp_lv6548_x2_home_battery_drain_10_min_avg'') | float(0) / 1000) | round(2) }}'
+      proj: '{{ states(''sensor.battery_projected_at_morning'') | float(0) | round(0) }}'
+      soc: '{{ states(''sensor.home_battery_soc_average'') | float(0) }}'
+      soc0: '{{ states(''input_number.overnight_start_soc'') | float(0) }}'
+  - variables:
+      rate: '{{ ((soc0 - soc) / el) if el > 0 else 0 }}'
+  - variables:
+      hit10: '{{ (now() + timedelta(hours=(soc - 10) / rate)).strftime(''%-I:%M %p'') if rate > 0 and soc > 10 else ''soon'' }}'
+  - action: input_boolean.turn_on
+    target:
+      entity_id: input_boolean.overnight_low_battery_alert_sent
+  - action: notify.mobile_app_owner_phone
+    continue_on_error: true
+    data:
+      data:
+        push:
+          interruption-level: time-sensitive
+        tag: overnight_low_battery
+      message: At {{ soc | round(0) }}% now and drawing {{ kw }} kW, the house battery is on pace for ~{{ proj }}% by 7:30 AM (10% around {{ hit10 }}). No grid backup
+        — trim loads (space heaters, car charging, Christmas lights) or plan on V2L.
+      title: 🪫 Battery may run low tonight
+  mode: single

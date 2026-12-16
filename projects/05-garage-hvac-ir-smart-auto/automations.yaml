@@ -1,0 +1,86 @@
+# Exported from my Home Assistant (UI-managed). Personal identifiers replaced; see the repo README.
+- id: garage_hvac_smart_auto
+  alias: Garage HVAC – smart auto (Heat/Cool + Turbo + equipment protection)
+  description: 'Replaces the mini-split''s Auto mode so the fan can stay on High: Heat below the heat threshold, Cool above the cool threshold, Turbo when far off
+    or when inverter/battery temps hit safety limits. Holds while the garage door is open (except safety). 20-min minimum between Heat↔Cool flips. While the Lyriq
+    is charging (>1 kW), the cool threshold drops 2°F to get ahead of the extra heat. Only runs when "Garage HVAC smart auto" is on.'
+  triggers:
+  - trigger: time_pattern
+    minutes: /5
+  - trigger: state
+    entity_id:
+    - sensor.garage_temperature_calibrated
+    - sensor.axpert_max_x_2_inverter_1_temperature
+  - trigger: state
+    entity_id: binary_sensor.garage_door_contact
+    to: 'off'
+    for:
+      minutes: 5
+  - trigger: state
+    entity_id: input_boolean.garage_hvac_smart_auto
+    to: 'on'
+  - trigger: state
+    entity_id:
+    - sensor.lyriq_charging_power_from_solar
+    - sensor.lyriq_charging_power_from_grid
+  conditions:
+  - condition: state
+    entity_id: input_boolean.garage_hvac_smart_auto
+    state: 'on'
+  actions:
+  - variables:
+      g: '{{ states(''sensor.garage_temperature_calibrated'') | float(none) }}'
+      inv: '{{ [''sensor.axpert_max_x_2_inverter_1_temperature''] | map(''states'') | map(''float'', none) | reject(''none'') | max | default(none) }}'
+      bmax: '{{ [''sensor.axpert_max_x_2_temperature_1'',''sensor.axpert_max_x_2_temperature_2'',''sensor.axpert_max_x_2_temperature_1_2'',''sensor.axpert_max_x_2_temperature_2_2'']
+        | map(''states'') | map(''float'', none) | reject(''none'') | max | default(none) }}'
+      bmin: '{{ [''sensor.axpert_max_x_2_temperature_1'',''sensor.axpert_max_x_2_temperature_2'',''sensor.axpert_max_x_2_temperature_1_2'',''sensor.axpert_max_x_2_temperature_2_2'']
+        | map(''states'') | map(''float'', none) | reject(''none'') | min | default(none) }}'
+      cur: '{{ states(''input_select.garage_hvac_ir_state'') }}'
+      hb: '{{ states(''input_number.garage_hvac_heat_below'') | float(70) }}'
+      ca: '{{ states(''input_number.garage_hvac_cool_above'') | float(74) - (2 if (states(''sensor.lyriq_charging_power_from_solar'') | float(0) + states(''sensor.lyriq_charging_power_from_grid'')
+        | float(0)) > 1 else 0) }}'
+      ih: '{{ states(''input_number.garage_hvac_inverter_hot'') | float(140) }}'
+      bh: '{{ states(''input_number.garage_hvac_battery_hot'') | float(95) }}'
+      bc: '{{ states(''input_number.garage_hvac_battery_cold'') | float(41) }}'
+      door_ok: '{{ is_state(''binary_sensor.garage_door_contact'',''off'') and (now() - states.binary_sensor.garage_door_contact.last_changed).total_seconds() > 300
+        }}'
+      since: '{{ now().timestamp() - (state_attr(''input_datetime.garage_hvac_last_switch'',''timestamp'') | float(0)) }}'
+      charging: '{{ (states(''sensor.lyriq_charging_power_from_solar'') | float(0) + states(''sensor.lyriq_charging_power_from_grid'') | float(0)) > 1 }}'
+  - variables:
+      decision: '{% set hot = (inv is not none and inv >= ih) or (bmax is not none and bmax >= bh) %}{% set hot_clear = (inv is none or inv < ih - 20) and (bmax is
+        none or bmax < bh - 5) %}{% set cold = bmin is not none and bmin <= bc %}{% set cold_clear = bmin is none or bmin > bc + 5 %}{% if hot %}cool_turbo|safety|{{
+        ''inverter '' ~ inv | round(0) ~ ''°F'' if inv is not none and inv >= ih else ''battery '' ~ bmax | round(0) ~ ''°F'' }}{% elif cur == ''cool_turbo'' and
+        not hot_clear %}cool_turbo|safety|cooling down equipment{% elif cold %}heat_turbo|safety|battery {{ bmin | round(0) }}°F{% elif cur == ''heat_turbo'' and
+        not cold_clear %}heat_turbo|safety|warming batteries{% elif g is none or not door_ok %}{{ cur }}|hold|{{ ''door open'' if not door_ok else ''no garage temp''
+        }}{% elif g < hb - 4 %}heat_turbo|comfort|garage {{ g }}°F{% elif cur == ''heat_turbo'' and g < hb + 1 %}heat_turbo|comfort|garage {{ g }}°F{% elif g > ca
+        + 4 %}cool_turbo|comfort|garage {{ g }}°F{% elif cur == ''cool_turbo'' and g > ca - 1 %}cool_turbo|comfort|garage {{ g }}°F{% elif g < hb %}heat|comfort|garage
+        {{ g }}°F{% elif g > ca %}cool|comfort|garage {{ g }}°F{{ '' (car charging)'' if charging else '''' }}{% elif cur == ''heat_turbo'' %}heat|comfort|turbo done,
+        {{ g }}°F{% elif cur == ''cool_turbo'' %}cool|comfort|turbo done, {{ g }}°F{% elif cur in [''unknown'',''off''] %}{{ ''heat'' if g < (hb + ca) / 2 else ''cool''
+        }}|comfort|start, garage {{ g }}°F{% else %}{{ cur }}|hold|in band{% endif %}'
+  - variables:
+      want: '{{ decision.split(''|'')[0] }}'
+      kind: '{{ decision.split(''|'')[1] }}'
+      why: '{{ decision.split(''|'')[2] }}'
+      fam_cur: '{{ ''heat'' if ''heat'' in cur else (''cool'' if ''cool'' in cur else ''none'') }}'
+  - variables:
+      fam_want: '{{ ''heat'' if ''heat'' in want else (''cool'' if ''cool'' in want else ''none'') }}'
+  - condition: template
+    value_template: '{{ want != cur and kind != ''hold'' }}'
+  - condition: template
+    value_template: '{{ kind == ''safety'' or fam_cur in [''none''] or fam_cur == fam_want or since > 1200 }}'
+  - action: script.garage_hvac_ir_send
+    data:
+      scene: '{{ want }}'
+      reason: '{{ why }}'
+  - if:
+    - condition: template
+      value_template: '{{ kind == ''safety'' and want != cur }}'
+    then:
+    - action: notify.mobile_app_owner_phone
+      data:
+        title: '{{ ''🔥 Garage: cooling the equipment'' if want == ''cool_turbo'' else ''🥶 Garage: warming the batteries'' }}'
+        message: Mini-split → {{ want | replace('_',' + ') }} ({{ why }}).
+        data:
+          tag: garage-hvac-safety
+  mode: queued
+  max: 2

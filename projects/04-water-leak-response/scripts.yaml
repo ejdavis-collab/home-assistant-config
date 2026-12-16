@@ -1,0 +1,259 @@
+# Exported from my Home Assistant (UI-managed). Personal identifiers replaced; see the repo README.
+water_alert_flash:
+  alias: Water Alert Flash
+  icon: mdi:water-alert
+  mode: single
+  description: Flash all color lights red until acknowledged or dry, then restore
+  sequence:
+  - variables:
+      lights:
+      - light.bar_lights
+      - light.bar_trio_bathroom_side
+      - light.bar_trio_middle
+      - light.bar_trio_utility_side
+      - light.basement_bathroom_left
+      - light.basement_bathroom_middle
+      - light.basement_bathroom_right
+      - light.basement_bedroom
+      - light.bedroom_side_window
+      - light.bedroom_sim_side
+      - light.couch_side_lamp
+      - light.desk_lamp_1
+      - light.front_left
+      - light.front_right
+      - light.front_stairs
+      - light.front_window_lamp
+      - light.garage_baseboard_lights
+      - light.garage_battery_shelf_lighting
+      - light.garage_big_cabinet
+      - light.garage_shoe_cabinet_lights
+      - light.garage_workbench_lights
+      - light.desk_lamp_2
+      - light.left_plant_uplight
+      - light.listening_room_lamp
+      - light.mr_bedroom_lamp
+      - light.mrs_night_stand_lamp
+      - light.rear_left
+      - light.rear_right
+      - light.right_plant_uplight
+      - light.stairwell_lower
+      - light.stairwell_middle
+      - light.stairwell_upper
+  - action: scene.create
+    data:
+      scene_id: water_alert_snapshot
+      snapshot_entities: '{{ lights }}'
+  - repeat:
+      sequence:
+      - action: light.turn_on
+        target:
+          entity_id: '{{ lights }}'
+        data:
+          rgb_color:
+          - 255
+          - 0
+          - 0
+          brightness_pct: 100
+      - delay:
+          seconds: 2
+      - action: light.turn_off
+        target:
+          entity_id: '{{ lights }}'
+      - delay:
+          seconds: 2
+      until:
+      - condition: or
+        conditions:
+        - condition: state
+          entity_id: input_boolean.water_alert_ack
+          state: 'on'
+        - condition: and
+          conditions:
+          - condition: state
+            entity_id:
+            - binary_sensor.laundry_room_flood_sensor_flood
+            - binary_sensor.sump_pump_flood_sensor_flood
+            state: 'off'
+          - condition: state
+            entity_id: input_boolean.water_alert_test
+            state: 'off'
+  - delay:
+      seconds: 2
+  - action: scene.turn_on
+    target:
+      entity_id: scene.water_alert_snapshot
+  - delay:
+      seconds: 4
+  - action: scene.turn_on
+    target:
+      entity_id: scene.water_alert_snapshot
+  - action: input_boolean.turn_off
+    target:
+      entity_id: input_boolean.water_alert_test
+water_announce:
+  alias: Water Announcement (Sonos)
+  icon: mdi:bullhorn
+  mode: single
+  fields:
+    where:
+      name: Location
+      default: the laundry room
+      selector:
+        text: {}
+    volume:
+      name: Volume
+      default: 0.7
+      selector:
+        number:
+          min: 0.1
+          max: 1
+          step: 0.05
+  sequence:
+  - variables:
+      speakers: '{{ ["media_player.listening_room","media_player.laundry_room","media_player.deck_amp","media_player.garage","media_player.front_room","media_player.master_bedroom"]
+        | select(''has_value'') | list }}'
+      vol: '{{ volume | float(0.7) if volume is defined else 0.7 }}'
+      loc: '{{ where if where is defined else ''the house'' }}'
+      att: '{{ ''Attention.'' | urlencode }}'
+      msg: '{{ (''Water detected in '' ~ loc ~ ''.'') | urlencode }}'
+  - condition: template
+    value_template: '{{ speakers | count > 0 }}'
+  - action: sonos.snapshot
+    continue_on_error: true
+    data:
+      entity_id: '{{ speakers }}'
+      with_group: true
+  - action: media_player.unjoin
+    continue_on_error: true
+    target:
+      entity_id: '{{ speakers }}'
+  - delay:
+      seconds: 2
+  - action: media_player.volume_set
+    continue_on_error: true
+    target:
+      entity_id: '{{ speakers }}'
+    data:
+      volume_level: '{{ vol }}'
+  - parallel:
+    - sequence:
+      - condition: template
+        value_template: '{{ ''media_player.listening_room'' in speakers }}'
+      - action: media_player.play_media
+        continue_on_error: true
+        data:
+          media_content_type: music
+          media_content_id: media-source://tts/tts.piper?message={{ att }}
+        target:
+          entity_id: media_player.listening_room
+      - delay:
+          seconds: 2
+      - action: media_player.play_media
+        continue_on_error: true
+        data:
+          media_content_type: music
+          media_content_id: media-source://tts/tts.piper?message={{ msg }}
+        target:
+          entity_id: media_player.listening_room
+    - sequence:
+      - condition: template
+        value_template: '{{ ''media_player.laundry_room'' in speakers }}'
+      - action: media_player.play_media
+        continue_on_error: true
+        data:
+          media_content_type: music
+          media_content_id: media-source://tts/tts.piper?message={{ att }}
+        target:
+          entity_id: media_player.laundry_room
+      - delay:
+          seconds: 2
+      - action: media_player.play_media
+        continue_on_error: true
+        data:
+          media_content_type: music
+          media_content_id: media-source://tts/tts.piper?message={{ msg }}
+        target:
+          entity_id: media_player.laundry_room
+    - sequence:
+      - condition: template
+        value_template: '{{ ''media_player.deck_amp'' in speakers }}'
+      - action: media_player.play_media
+        continue_on_error: true
+        data:
+          media_content_type: music
+          media_content_id: media-source://tts/tts.piper?message={{ att }}
+        target:
+          entity_id: media_player.deck_amp
+      - delay:
+          seconds: 2
+      - action: media_player.play_media
+        continue_on_error: true
+        data:
+          media_content_type: music
+          media_content_id: media-source://tts/tts.piper?message={{ msg }}
+        target:
+          entity_id: media_player.deck_amp
+    - sequence:
+      - condition: template
+        value_template: '{{ ''media_player.garage'' in speakers }}'
+      - action: media_player.play_media
+        continue_on_error: true
+        data:
+          media_content_type: music
+          media_content_id: media-source://tts/tts.piper?message={{ att }}
+        target:
+          entity_id: media_player.garage
+      - delay:
+          seconds: 2
+      - action: media_player.play_media
+        continue_on_error: true
+        data:
+          media_content_type: music
+          media_content_id: media-source://tts/tts.piper?message={{ msg }}
+        target:
+          entity_id: media_player.garage
+    - sequence:
+      - condition: template
+        value_template: '{{ ''media_player.front_room'' in speakers }}'
+      - action: media_player.play_media
+        continue_on_error: true
+        data:
+          media_content_type: music
+          media_content_id: media-source://tts/tts.piper?message={{ att }}
+        target:
+          entity_id: media_player.front_room
+      - delay:
+          seconds: 2
+      - action: media_player.play_media
+        continue_on_error: true
+        data:
+          media_content_type: music
+          media_content_id: media-source://tts/tts.piper?message={{ msg }}
+        target:
+          entity_id: media_player.front_room
+    - sequence:
+      - condition: template
+        value_template: '{{ ''media_player.master_bedroom'' in speakers }}'
+      - action: media_player.play_media
+        continue_on_error: true
+        data:
+          media_content_type: music
+          media_content_id: media-source://tts/tts.piper?message={{ att }}
+        target:
+          entity_id: media_player.master_bedroom
+      - delay:
+          seconds: 2
+      - action: media_player.play_media
+        continue_on_error: true
+        data:
+          media_content_type: music
+          media_content_id: media-source://tts/tts.piper?message={{ msg }}
+        target:
+          entity_id: media_player.master_bedroom
+  - delay:
+      seconds: 9
+  - action: sonos.restore
+    continue_on_error: true
+    data:
+      entity_id: '{{ speakers }}'
+      with_group: true
