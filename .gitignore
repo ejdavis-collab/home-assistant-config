@@ -1,0 +1,13 @@
+# Never commit Home Assistant secrets or internal state
+secrets.yaml
+.storage/
+*.db
+*.db-shm
+*.db-wal
+*.log
+.cloud/
+.HA_VERSION
+tts/
+deps/
+__pycache__/
+.DS_Store
